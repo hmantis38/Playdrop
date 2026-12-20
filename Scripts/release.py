@@ -94,12 +94,14 @@ def feed(config, ipa):
         assert info['CFBundleShortVersionString'] == config['version']
         assert info['CFBundleVersion'] == config['build']
         assert info['EngineVersion'] == config['packages'][0][1]
+        assert info['AppRevision'] == config['commit']
         assert info['NSMotionUsageDescription'] == MOTION
         for name, ver, _ in config['packages']:
             assert APP + 'python/lib/python3.13/site-packages/' + name.replace('-', '_') + '-' + ver + '.dist-info/METADATA' in z.namelist()
     icon = WEB + '/releases/download/v' + config['version'] + '/Playdrop.png'
     release = dict(version=config['version'], buildVersion=config['build'], date=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                    localizedDescription=config['notes'], engine=info['EngineVersion'], commit=config['commit'],
+                   wheels=[dict(name=n, version=v, sha256=h) for n, v, h in config['packages'][:2]],
                    downloadURL=WEB + '/releases/download/v' + config['version'] + '/Playdrop.ipa',
                    size=ipa.stat().st_size, sha256=hashlib.sha256(ipa.read_bytes()).hexdigest(), minOSVersion=info['MinimumOSVersion'])
     app = dict(name='Playdrop', bundleIdentifier=IDENTIFIER, developerName='hmantis38',

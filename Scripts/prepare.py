@@ -84,12 +84,13 @@ def assemble():
         with zipfile.ZipFile(wheel) as z:
             z.extractall(site, [item for item in z.namelist() if '.data/' not in item])
     shutil.copy2(ROOT / 'App/engine.py', site)
+    shutil.copy2(ROOT / 'App/engine_loader.py', site)
     for icon in (ROOT / 'Art').glob('Icon*.png'):
         shutil.copy2(icon, BUNDLE)
     info = dict(CFBundleName='Playdrop', CFBundleDisplayName='Playdrop', CFBundleExecutable='Playdrop',
                 CFBundleIdentifier=IDENTIFIER, CFBundleInfoDictionaryVersion='6.0',
                 CFBundlePackageType='APPL', CFBundleShortVersionString=CONFIG['version'], CFBundleVersion=CONFIG['build'],
-                EngineVersion=PACKAGES[0][1], ReleaseNotes=CONFIG['notes'], NSMotionUsageDescription=MOTION,
+                AppRevision=CONFIG.get('commit', 'local'), EngineVersion=PACKAGES[0][1], ReleaseNotes=CONFIG['notes'], NSMotionUsageDescription=MOTION,
                 CFBundleDevelopmentRegion='en', MinimumOSVersion='17.0', UIDeviceFamily=[1],
                 CFBundleSupportedPlatforms=['iPhoneOS'], LSRequiresIPhoneOS=True,
                 UIRequiredDeviceCapabilities=['arm64'], UILaunchScreen={},

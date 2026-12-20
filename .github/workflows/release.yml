@@ -2,7 +2,7 @@ name: Playdrop releases
 on:
   push:
     branches: [main]
-    paths: ['App/**', 'Art/**', 'Scripts/**', 'Tests/**', '.github/workflows/release.yml']
+    paths: ['App/**', 'Art/**', 'Scripts/**', 'Tests/**', 'Shortcuts/**', '.github/workflows/release.yml']
   schedule:
     - cron: '23 9 * * *'
   workflow_dispatch:
@@ -55,10 +55,13 @@ jobs:
       - name: Compile and check iPhone package
         run: |
           PLAYDROP_PLAN=dist/plan.json bash Scripts/build.sh
-          bash Tests/check.sh
+          PLAYDROP_PLAN=dist/plan.json bash Tests/check.sh
           python3 Tests/test_release.py
           python3 Tests/check_ipa.py
           python3 Scripts/release.py feed
+          xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -parse-as-library App/Care.swift Tests/CareTests.swift -o .build/care-test
+          .build/care-test
+          cp "Shortcuts/Playdrop Care.shortcut" dist/Playdrop-Care.shortcut
       - uses: actions/upload-artifact@v6
         with:
           name: release
@@ -66,6 +69,7 @@ jobs:
           if-no-files-found: error
           path: |
             dist/Playdrop.ipa
+            dist/Playdrop-Care.shortcut
             dist/Playdrop.png
             dist/source.json
             dist/notes.txt
@@ -92,5 +96,5 @@ jobs:
           version=$(cat dist/version.txt)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
-          gh release create "v$version" dist/Playdrop.ipa dist/Playdrop.png dist/source.json \
+          gh release create "v$version" dist/Playdrop.ipa dist/Playdrop-Care.shortcut dist/Playdrop.png dist/source.json \
             --target "$GITHUB_SHA" --title "Playdrop $version" --notes-file dist/notes.txt --latest

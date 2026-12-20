@@ -35,7 +35,20 @@ static PyMethodDef methods[] = {
     {NULL, NULL, 0, NULL}
 };
 static struct PyModuleDef nativeModule = {PyModuleDef_HEAD_INIT, "playdrop_native", NULL, -1, methods};
-static PyObject *initNative(void) { return PyModule_Create(&nativeModule); }
+static PyObject *initNative(void) {
+    PyObject *module = PyModule_Create(&nativeModule);
+    NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                        inDomains:NSUserDomainMask].firstObject;
+    NSString *root = [support.path stringByAppendingPathComponent:@"Engines"];
+    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+    if (!module || PyModule_AddStringConstant(module, "engine_root", root.UTF8String) ||
+        PyModule_AddStringConstant(module, "revision", [info[@"AppRevision"] UTF8String]) ||
+        PyModule_AddStringConstant(module, "bundled", [info[@"EngineVersion"] UTF8String])) {
+        Py_XDECREF(module);
+        return NULL;
+    }
+    return module;
+}
 
 static NSString *failure(NSString *reason) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"error": reason} options:0 error:nil];
@@ -72,7 +85,7 @@ NSString *PDDownload(NSString *request, BOOL (^progress)(NSString *, double)) {
     if (error) return failure(error);
     PyGILState_STATE state = PyGILState_Ensure();
     notifyProgress = [progress copy];
-    PyObject *module = PyImport_ImportModule("engine");
+    PyObject *module = PyImport_ImportModule("engine_loader");
     PyObject *result = module ? PyObject_CallMethod(module, "run", "s", request.UTF8String) : NULL;
     const char *raw = result ? PyUnicode_AsUTF8(result) : NULL;
     NSString *response;

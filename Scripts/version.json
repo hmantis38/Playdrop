@@ -1,7 +1,7 @@
 {
-  "version": "1.2.0",
-  "build": "3",
-  "notes": "Select multiple videos to move, delete or add to playlists. Create, reorder and play offline playlists from Downloads. Includes rotation with Portrait Orientation Lock, frame previews and SideStore updates.",
+  "version": "1.3.0",
+  "build": "4",
+  "notes": "Set up Playdrop Care for daily SideStore refreshes and verified app updates. Compatible yt-dlp releases update separately. See signing status, setup help and reminders in Settings.",
   "packages": [
     [
       "yt-dlp",

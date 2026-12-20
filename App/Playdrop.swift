@@ -10,6 +10,7 @@ struct PlaydropApp: App {
     @StateObject private var library = Library()
     @StateObject private var updates = Updates()
     @AppStorage("automaticUpdates") private var automatic = true
+    @AppStorage("careGuideSeen") private var guideSeen = false
     @State private var tab = 0
     @State private var playing: Playback?
     @State private var selection: Batch?
@@ -25,14 +26,24 @@ struct PlaydropApp: App {
                 Browser(active: tab == 1) { selection = $0 }
                     .tabItem { Label("Browse", systemImage: "safari.fill") }.tag(1)
                 SettingsView()
-                    .tabItem { Label("Settings", systemImage: "gearshape.fill") }.badge(updates.available == nil ? 0 : 1).tag(2)
+                    .tabItem { Label("Settings", systemImage: "gearshape.fill") }.badge(updates.available != nil || updates.profile.urgent ? 1 : 0).tag(2)
             }
             .onAppear { library.start() }
             .task(id: phase) {
-                if automatic && phase == .active { await updates.check() }
+                if phase == .active {
+                    updates.reload()
+                    if automatic { await updates.check() }
+                }
             }
             .onChange(of: phase) { _, phase in
                 if phase == .active { library.start() }
+            }
+            .sheet(isPresented: Binding(get: { !guideSeen }, set: { guideSeen = !$0 })) {
+                NavigationStack {
+                    CareGuide().toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { guideSeen = true } }
+                    }
+                }
             }
             .sheet(item: $selection) { batch in
                 DownloadSheet(batch: batch, folder: folder) { ids, destination, quality, longQuality in

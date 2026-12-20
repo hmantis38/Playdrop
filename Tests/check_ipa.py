@@ -11,6 +11,9 @@ with zipfile.ZipFile(ipa) as archive:
     assert all(name.startswith('Payload/') and '..' not in name.split('/') for name in names)
     assert not any(name.endswith(('.so', '.pyc')) for name in names)
     info = plistlib.loads(archive.read(root + 'Info.plist'))
+    assert info['AppRevision']
+    assert b'PreparePlaydropUpdate' in archive.read(root + 'Metadata.appintents/extract.actionsdata')
+    assert archive.read(root + 'python/lib/python3.13/site-packages/engine_loader.py') == (ipa.parents[1] / 'App/engine_loader.py').read_bytes()
     assert info['MinimumOSVersion'] == '17.0'
     assert info['UIDeviceFamily'] == [1]
     for suffix in ('@2x.png', '@3x.png'):

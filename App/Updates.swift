@@ -1,39 +1,23 @@
 import SwiftUI
 import Combine
 
-struct Release: Codable, Identifiable {
-    let version: String
-    let buildVersion: String
-    let date: String
-    let localizedDescription: String
-    let downloadURL: String
-    let engine: String
-    var id: String { version }
-}
-
 @MainActor
 final class Updates: ObservableObject {
-    private struct Feed: Decodable {
-        struct Product: Decodable {
-            let bundleIdentifier: String
-            let versions: [Release]
-        }
-        let apps: [Product]
-    }
     private struct Upstream: Decodable { let tag_name: String }
-    private static let base = "https://github.com/hmantis38/Playdrop/releases"
-    static let source = URL(string: base + "/latest/download/source.json")!
+    static let source = Care.source
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-    static let engine = Bundle.main.object(forInfoDictionaryKey: "EngineVersion") as? String ?? "Unknown"
+    static var engine: String { Care.engine }
     static let notes = Bundle.main.object(forInfoDictionaryKey: "ReleaseNotes") as? String ?? ""
     @Published private(set) var history: [Release] = []
     @Published private(set) var checking = false
     @Published private(set) var failure: String?
     @Published private(set) var engineTag: String?
     @Published private(set) var checked: Date?
+    @Published var profile = SigningProfile()
+    @Published var engineVersion = Care.engine
     var available: Release? {
         guard let latest = history.first,
-              latest.version.compare(Self.version, options: .numeric) == .orderedDescending else { return nil }
+              latest.needsIPA(revision: Care.revision, build: Care.build) || Care.requiresRepair(latest) else { return nil }
         return latest
     }
 
@@ -45,30 +29,17 @@ final class Updates: ObservableObject {
         return url.url!
     }
 
-    init() {
+    init() { reload() }
+
+    func reload() {
+        profile = SigningProfile()
+        engineVersion = Care.engine
         let defaults = UserDefaults.standard
-        if let cache = defaults.data(forKey: "releaseCache"), let versions = try? decode(cache) {
+        if let cache = defaults.data(forKey: "releaseCache"), let versions = try? Care.decode(cache) {
             history = versions
             checked = defaults.object(forKey: "lastCheck") as? Date
             engineTag = defaults.string(forKey: "engineTag")
         }
-    }
-
-    private func decode(_ data: Data) throws -> [Release] {
-        let feed = try JSONDecoder().decode(Feed.self, from: data)
-        guard let versions = feed.apps.first(where: { $0.bundleIdentifier == "app.playdrop.offline" })?.versions,
-              !versions.isEmpty, versions.allSatisfy({ item in
-                  item.version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil &&
-                  item.downloadURL == Self.base + "/download/v" + item.version + "/Playdrop.ipa"
-              }) else { throw URLError(.cannotParseResponse) }
-        return versions
-    }
-
-    private func fetch(_ url: URL) async throws -> Data {
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return data
     }
 
     func check(manual: Bool = false) async {
@@ -77,16 +48,14 @@ final class Updates: ObservableObject {
         failure = nil
         defer { checking = false }
         do {
-            let data = try await fetch(Self.source)
-            history = try decode(data)
-            let defaults = UserDefaults.standard
-            defaults.set(data, forKey: "releaseCache")
+            history = try await Care.latest()
             checked = Date.now
-            defaults.set(checked, forKey: "lastCheck")
+            try await Care.stage(history[0])
+            engineVersion = Care.engine
             let api = URL(string: "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")!
-            let tag = try JSONDecoder().decode(Upstream.self, from: await fetch(api)).tag_name
+            let tag = try JSONDecoder().decode(Upstream.self, from: await Care.fetch(api)).tag_name
             engineTag = tag
-            defaults.set(tag, forKey: "engineTag")
+            UserDefaults.standard.set(tag, forKey: "engineTag")
         } catch {
             failure = "Couldn’t complete the update check. " + error.localizedDescription
         }
@@ -100,8 +69,18 @@ struct UpdateSection: View {
     @State private var failedLink = false
     var body: some View {
         Section {
+            NavigationLink { CareGuide() } label: {
+                Label("Set up Playdrop Care", systemImage: "arrow.triangle.2.circlepath")
+            }
+            if updates.profile.urgent, let expiry = updates.profile.expires {
+                Label("Refresh in SideStore by " + expiry.formatted(), systemImage: "clock.badge.exclamationmark")
+                    .foregroundStyle(.orange)
+            }
             LabeledContent("Playdrop", value: Updates.version)
-            LabeledContent("yt-dlp", value: Updates.engine)
+            LabeledContent("yt-dlp", value: updates.engineVersion)
+            if updates.engineVersion != Care.bundled {
+                Text("Updated separately. If the downloader was already running, the new version loads on the next app launch.").font(.footnote)
+            }
             if let release = updates.available {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Playdrop \(release.version) available").font(.headline)
@@ -109,12 +88,12 @@ struct UpdateSection: View {
                     Button("Update in SideStore") { launch("install", release.downloadURL) }
                 }
             } else if updates.checked != nil && updates.failure == nil {
-                Text("You have the latest published build.").font(.footnote).foregroundStyle(.secondary)
+                Text("No app install needed.").font(.footnote).foregroundStyle(.secondary)
             }
             if let tag = updates.engineTag, tag.compare(updates.history.first?.engine ?? Updates.engine, options: .numeric) == .orderedDescending {
                 Text("yt-dlp \(tag) is available upstream. A new Playdrop build must pass checks before it appears in SideStore.").font(.footnote)
             }
-            Toggle("Check automatically", isOn: $automatic)
+            Toggle("Check on launch", isOn: $automatic)
                 .onChange(of: automatic) { _, enabled in if enabled { Task { await updates.check() } } }
             Button { Task { await updates.check(manual: true) } } label: {
                 HStack {
@@ -145,7 +124,7 @@ struct UpdateSection: View {
         } header: { Text("Updates") } footer: {
             VStack(alignment: .leading, spacing: 5) {
                 if let date = updates.checked { Text("Last source check \(date.formatted())") }
-                Text("Automatic checks contact GitHub once a day when you open Playdrop. SideStore installs Playdrop and yt-dlp together.")
+                Text("Daily launch checks use GitHub. Compatible yt-dlp updates download from PyPI on Wi-Fi. Playdrop Care runs separately through Shortcuts.")
             }
         }
         .alert("Couldn’t open SideStore", isPresented: $failedLink) {

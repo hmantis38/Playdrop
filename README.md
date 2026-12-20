@@ -2,6 +2,12 @@
 
 Playdrop uses the official [yt-dlp](https://github.com/yt-dlp/yt-dlp) Python package on the phone. It needs iOS 17 or newer. No companion server or API key is required.
 
+## Daily refresh and updates
+
+[Set up a second iPhone](Setup.md) · [Download Playdrop Care](https://github.com/hmantis38/Playdrop/releases/latest/download/Playdrop-Care.shortcut)
+
+Playdrop Care uses LocalDevVPN and SideStore’s Refresh All Apps and Install IPA actions. Set a daily automation on the iPhone. The first run, expired sign-in, changed app identifiers or iOS permission prompts can require attention. Playdrop Settings offers a reminder after four days without a completed update check.
+
 ## Install with SideStore
 
 1. Finish [SideStore setup](https://docs.sidestore.io/docs/installation/install.html) if necessary. Keep its required local VPN connected for installation and refresh.
@@ -45,7 +51,7 @@ The app selects direct HTTPS H.264 MP4 video with AAC audio. It combines separat
 
 ## Updates
 
-**Settings → Check for Updates** checks the Playdrop source and the latest stable yt-dlp release on GitHub. You can turn off automatic daily checks in Settings. **Version history** shows the installed build and release notes. SideStore installs both components in a single update. No local rebuilding or Mac connection is needed.
+**Settings → Check for Updates** checks the Playdrop source and the latest stable yt-dlp release on GitHub. You can turn off automatic daily checks in Settings. **Version history** shows the installed build and release notes. New app builds include the downloader. Compatible downloader-only updates use the two exact wheels checked by the release workflow. Playdrop verifies the GitHub and PyPI digests, stages both locally, and checks the hashes again before Python imports them. Staging is restricted to the same app revision. If the new package fails to load, Playdrop falls back to its bundled copy and requests the full build on the next check. The launch toggle and Shortcuts automation are independent. Disable both to stop automatic checks.
 
 The [release workflow](https://github.com/hmantis38/Playdrop/actions/workflows/release.yml) runs on app changes and checks PyPI daily at 09:23 UTC. It pairs stable yt-dlp with its required yt-dlp-ejs package, checks wheel hashes and builds on a GitHub-hosted Mac when a release is needed. It verifies the IPA and runs offline tests before publishing a versioned IPA, icon and source file together. Releases retain previous version entries. Incompatible dependency changes can require a code fix. If GitHub pauses the schedule after extended inactivity, open Actions, enable the workflow and use **Run workflow**.
 
