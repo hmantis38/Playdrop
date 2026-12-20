@@ -1,0 +1,96 @@
+name: Playdrop releases
+on:
+  push:
+    branches: [main]
+    paths: ['App/**', 'Art/**', 'Scripts/**', 'Tests/**', '.github/workflows/release.yml']
+  schedule:
+    - cron: '23 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: playdrop-releases
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'hmantis38/Playdrop' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAYDROP_NOTES: ${{ github.event.head_commit.message }}
+        run: python3 Scripts/release.py plan
+      - if: steps.plan.outputs.publish == 'yes'
+        uses: actions/upload-artifact@v6
+        with:
+          name: plan
+          path: dist/plan.json
+          retention-days: 2
+
+  build:
+    needs: check
+    if: needs.check.outputs.publish == 'yes'
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v7
+        with:
+          name: plan
+          path: dist
+      - name: Compile and check iPhone package
+        run: |
+          PLAYDROP_PLAN=dist/plan.json bash Scripts/build.sh
+          bash Tests/check.sh
+          python3 Tests/test_release.py
+          python3 Tests/check_ipa.py
+          python3 Scripts/release.py feed
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            dist/Playdrop.ipa
+            dist/Playdrop.png
+            dist/source.json
+            dist/notes.txt
+            dist/version.txt
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+          path: dist
+      - name: Publish the verified IPA, icon and source together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cat dist/version.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+          gh release create "v$version" dist/Playdrop.ipa dist/Playdrop.png dist/source.json \
+            --target "$GITHUB_SHA" --title "Playdrop $version" --notes-file dist/notes.txt --latest

@@ -1,0 +1,95 @@
+#import <Python/Python.h>
+#import <JavaScriptCore/JavaScriptCore.h>
+#import "Bridge.h"
+
+static BOOL (^notifyProgress)(NSString *, double);
+
+static PyObject *report(PyObject *self, PyObject *args) {
+    const char *title;
+    double fraction;
+    if (!PyArg_ParseTuple(args, "sd", &title, &fraction)) return NULL;
+    @autoreleasepool {
+        return PyBool_FromLong(notifyProgress([NSString stringWithUTF8String:title], fraction));
+    }
+}
+
+static PyObject *evaluate(PyObject *self, PyObject *args) {
+    const char *code;
+    if (!PyArg_ParseTuple(args, "s", &code)) return NULL;
+    @autoreleasepool {
+        // Fresh JS VM for each challenge, no browser cookies or native APIs.
+        JSContext *context = [JSContext new];
+        [context evaluateScript:@"var console = {log: function(s) { globalThis.__result = s; }};"];
+        [context evaluateScript:[NSString stringWithUTF8String:code]];
+        if (context.exception || [context[@"__result"] isUndefined]) {
+            PyErr_SetString(PyExc_RuntimeError, "JavaScriptCore could not process this player.");
+            return NULL;
+        }
+        return PyUnicode_FromString([context[@"__result"] toString].UTF8String);
+    }
+}
+
+static PyMethodDef methods[] = {
+    {"progress", report, METH_VARARGS, NULL},
+    {"evaluate", evaluate, METH_VARARGS, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static struct PyModuleDef nativeModule = {PyModuleDef_HEAD_INIT, "playdrop_native", NULL, -1, methods};
+static PyObject *initNative(void) { return PyModule_Create(&nativeModule); }
+
+static NSString *failure(NSString *reason) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"error": reason} options:0 error:nil];
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+static NSString *initializeEngine(void) {
+    PyPreConfig pre;
+    PyPreConfig_InitIsolatedConfig(&pre);
+    pre.utf8_mode = 1;
+    PyStatus status = Py_PreInitialize(&pre);
+    if (PyStatus_Exception(status) || PyImport_AppendInittab("playdrop_native", initNative) != 0)
+        return @"Unable to prepare Python.";
+    PyConfig config;
+    PyConfig_InitIsolatedConfig(&config);
+    config.write_bytecode = 0;
+    config.install_signal_handlers = 0;
+    NSString *home = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"python"];
+    status = PyConfig_SetBytesString(&config, &config.home, home.fileSystemRepresentation);
+    // AppleFrameworkLoader resolves .fwork paths relative to sys.executable.
+    if (!PyStatus_Exception(status))
+        status = PyConfig_SetBytesString(&config, &config.executable, NSBundle.mainBundle.executablePath.fileSystemRepresentation);
+    if (!PyStatus_Exception(status)) status = Py_InitializeFromConfig(&config);
+    NSString *error = PyStatus_Exception(status) ? @"Unable to start the embedded Python runtime." : nil;
+    PyConfig_Clear(&config);
+    if (!error) PyEval_SaveThread();
+    return error;
+}
+
+NSString *PDDownload(NSString *request, BOOL (^progress)(NSString *, double)) {
+    static dispatch_once_t once;
+    static NSString *error;
+    dispatch_once(&once, ^{ error = initializeEngine(); });
+    if (error) return failure(error);
+    PyGILState_STATE state = PyGILState_Ensure();
+    notifyProgress = [progress copy];
+    PyObject *module = PyImport_ImportModule("engine");
+    PyObject *result = module ? PyObject_CallMethod(module, "run", "s", request.UTF8String) : NULL;
+    const char *raw = result ? PyUnicode_AsUTF8(result) : NULL;
+    NSString *response;
+    if (raw) {
+        response = [NSString stringWithUTF8String:raw];
+    } else {
+        PyObject *exception = PyErr_GetRaisedException();
+        PyObject *message = exception ? PyObject_Str(exception) : NULL;
+        const char *details = message ? PyUnicode_AsUTF8(message) : NULL;
+        response = failure(details ? [NSString stringWithUTF8String:details] : @"Engine unavailable.");
+        Py_XDECREF(message);
+        Py_XDECREF(exception);
+        PyErr_Clear();
+    }
+    Py_XDECREF(result);
+    Py_XDECREF(module);
+    notifyProgress = nil;
+    PyGILState_Release(state);
+    return response;
+}
