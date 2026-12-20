@@ -74,10 +74,53 @@ struct Download: Identifiable, Codable {
     var error: String?
 }
 
+struct Playlist: Codable, Identifiable {
+    let id: UUID
+    var name: String
+    var ids: [UUID] = []
+
+    mutating func append(_ incoming: [UUID]) {
+        var seen = Set(ids)
+        ids += incoming.filter { seen.insert($0).inserted }
+    }
+}
+
+struct Playback: Identifiable {
+    let id = UUID()
+    let movies: [Movie]
+    var index: Int = 0
+}
+
 struct LibraryData: Codable {
     var movies: [Movie] = []
     var folders: [Folder] = []
     var jobs: [Download] = []
+    var playlists: [Playlist] = []
+
+    init(folders: [Folder] = []) { self.folders = folders }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        movies = try box.decode([Movie].self, forKey: .movies)
+        folders = try box.decode([Folder].self, forKey: .folders)
+        jobs = try box.decode([Download].self, forKey: .jobs)
+        // Versions before 1.2 have no playlists.
+        playlists = try box.decodeIfPresent([Playlist].self, forKey: .playlists) ?? []
+    }
+
+    func orderedMovies(_ playlist: Playlist) -> [Movie] {
+        let byID = Dictionary(uniqueKeysWithValues: movies.map { ($0.id, $0) })
+        return playlist.ids.compactMap { byID[$0] }
+    }
+
+    mutating func forget(_ ids: Set<UUID>) {
+        movies.removeAll { ids.contains($0.id) }
+        for i in playlists.indices { playlists[i].ids.removeAll { ids.contains($0) } }
+    }
+
+    mutating func move(_ ids: Set<UUID>, to folder: UUID?) {
+        for i in movies.indices where ids.contains(movies[i].id) { movies[i].folder = folder }
+    }
 }
 
 let resolutions = [0, 1080, 720, 480, 360, 240, 144]

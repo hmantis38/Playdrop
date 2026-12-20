@@ -22,7 +22,7 @@ for framework in "$app"/Frameworks/*.framework; do
 done
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict "$app"
-xcrun lipo -verify_arch arm64 "$app/Playdrop"
+xcrun lipo "$app/Playdrop" -verify_arch arm64
 xcrun otool -L "$app/Playdrop" | grep '@rpath/Python.framework/Python'
 plutil -lint "$app/Info.plist"
 (

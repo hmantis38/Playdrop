@@ -31,3 +31,29 @@ for (fraction, expected) in [(0.0, 75.0), (0.5, 170.0), (1.0, 265.0)] {
     precondition(previewCenter(width: 340, imageWidth: 150, fraction: fraction) == expected)
 }
 print("Tilt stability, landscape directions and thumbnail bounds passed")
+let oldIndex = Data(#"{"movies":[],"folders":[],"jobs":[]}"#.utf8)
+var collection = try JSONDecoder().decode(LibraryData.self, from: oldIndex)
+precondition(collection.playlists.isEmpty)
+func sampleMovie(_ name: String) -> Movie {
+    Movie(id: UUID(), title: name, channel: "Test", videoID: nil, file: name, duration: 42,
+          height: 720, bytes: 42, folder: nil)
+}
+let one = sampleMovie("One"), two = sampleMovie("Two"), three = sampleMovie("Three")
+collection.movies = [one, two, three]
+let destination = UUID()
+collection.move([one.id, three.id], to: destination)
+precondition(collection.movies.map(\.folder) == [destination, nil, destination])
+var mix = Playlist(id: UUID(), name: "Favorites")
+mix.append([two.id, one.id, two.id])
+mix.append([one.id, three.id])
+precondition(collection.orderedMovies(mix).map(\.title) == ["Two","One","Three"])
+collection.playlists = [mix, Playlist(id: UUID(), name: "Again", ids: [one.id, two.id])]
+let snapshot = try JSONEncoder().encode(collection)
+var reopened = try JSONDecoder().decode(LibraryData.self, from: snapshot)
+precondition(reopened.playlists[0].ids == mix.ids)
+reopened.playlists.removeAll()
+precondition(reopened.movies.count == 3)
+collection.forget([one.id, three.id])
+precondition(collection.playlists.allSatisfy { $0.ids == [two.id] })
+precondition(collection.movies.map(\.id) == [two.id])
+print("Legacy library, bulk moves, playlist order, persistence, duplicates and deletion passed")

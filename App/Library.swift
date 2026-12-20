@@ -29,7 +29,7 @@ final class Library: ObservableObject {
         catch { message = "Couldn’t save changes. " + error.localizedDescription }
     }
 
-    func addFolder(_ name: String, replacing id: UUID? = nil) {
+    func addFolder(_ name: String, replacing id: UUID? = nil, moving ids: Set<UUID> = []) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, writable else { return }
         guard !data.folders.contains(where: { $0.id != id && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else {
@@ -37,7 +37,11 @@ final class Library: ObservableObject {
             return
         }
         if let i = data.folders.firstIndex(where: { $0.id == id }) { data.folders[i].name = name }
-        else { data.folders.append(Folder(id: UUID(), name: name)) }
+        else {
+            let item = Folder(id: UUID(), name: name)
+            data.folders.append(item)
+            data.move(ids, to: item.id)
+        }
         save()
     }
 
@@ -54,14 +58,50 @@ final class Library: ObservableObject {
         save()
     }
 
-    func delete(_ movie: Movie) {
+    func delete(_ movies: [Movie]) {
         guard writable else { return }
-        do {
-            if FileManager.default.fileExists(atPath: movie.url.path) { try FileManager.default.removeItem(at: movie.url) }
-            try? FileManager.default.removeItem(at: movie.poster)
-            data.movies.removeAll { $0.id == movie.id }
-            save()
-        } catch { message = error.localizedDescription }
+        var removed = Set<UUID>()
+        var errors = [String]()
+        for movie in movies {
+            do {
+                if FileManager.default.fileExists(atPath: movie.url.path) { try FileManager.default.removeItem(at: movie.url) }
+                try? FileManager.default.removeItem(at: movie.poster)
+                removed.insert(movie.id)
+            } catch { errors.append(movie.title + " • " + error.localizedDescription) }
+        }
+        data.forget(removed)
+        save()
+        if !errors.isEmpty { message = errors.joined(separator: "\n") }
+    }
+
+    func move(_ ids: Set<UUID>, to folder: UUID?) {
+        data.move(ids, to: folder)
+        save()
+    }
+
+    func setPlaylist(_ item: Playlist) {
+        var playlist = item
+        playlist.name = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !playlist.name.isEmpty, writable else { return }
+        if data.playlists.contains(where: { $0.id != item.id && $0.name.localizedCaseInsensitiveCompare(playlist.name) == .orderedSame }) {
+            message = "A playlist with that name already exists."
+            return
+        }
+        if let i = data.playlists.firstIndex(where: { $0.id == item.id }) {
+            data.playlists[i] = playlist
+        } else { data.playlists.append(playlist) }
+        save()
+    }
+
+    func deletePlaylist(_ id: UUID) {
+        data.playlists.removeAll { $0.id == id }
+        save()
+    }
+
+    func append(_ ids: [UUID], to playlist: UUID) {
+        guard let i = data.playlists.firstIndex(where: { $0.id == playlist }) else { return }
+        data.playlists[i].append(ids)
+        save()
     }
 
     func enqueue(_ ids: [String], title: String, folder: UUID?, quality: Int, longQuality: Int) {
@@ -105,7 +145,7 @@ final class Library: ObservableObject {
             do {
                 let result = try await perform(job)
                 guard let i = data.jobs.firstIndex(where: { $0.id == job.id }) else {
-                    delete(result)
+                    delete([result])
                     return
                 }
                 var final = result

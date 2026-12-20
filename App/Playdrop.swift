@@ -11,7 +11,7 @@ struct PlaydropApp: App {
     @StateObject private var updates = Updates()
     @AppStorage("automaticUpdates") private var automatic = true
     @State private var tab = 0
-    @State private var playing: Movie?
+    @State private var playing: Playback?
     @State private var selection: Batch?
     @State private var folder: UUID?
     @Environment(\.scenePhase) var phase
@@ -42,8 +42,8 @@ struct PlaydropApp: App {
                     library.enqueue(ids, title: batch.title, folder: folder, quality: quality, longQuality: longQuality)
                 }
             }
-            .fullScreenCover(item: $playing) { movie in
-                Player(movie: movie) { seconds in library.edit(movie) { $0.position = seconds } }
+            .fullScreenCover(item: $playing) { queue in
+                Player(queue: queue)
             }
             .alert("Playdrop", isPresented: Binding(get: { library.message != nil },
                                                    set: { if !$0 { library.message = nil } })) {

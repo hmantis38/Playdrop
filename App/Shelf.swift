@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 struct Shelf: View {
     @Binding var folder: UUID?
-    @Binding var playing: Movie?
+    @Binding var playing: Playback?
     @Binding var selection: Batch?
     let browse: () -> Void
     @EnvironmentObject var library: Library
@@ -13,6 +13,13 @@ struct Shelf: View {
     @State private var editing: Folder?
     @State private var name = ""
     @State private var remove: Movie?
+    @State private var playlists = false
+    @State private var selecting = false
+    @State private var chosen = Set<UUID>()
+    @State private var confirmBulk = false
+    @State private var playlistInput: [UUID] = []
+    @State private var playlistName = ""
+    @State private var showPlaylist = false
     @State private var alphabetical = false
 
     private var results: [Movie] {
@@ -23,41 +30,124 @@ struct Shelf: View {
         return alphabetical ? items.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } : items
     }
 
+    private var selected: [Movie] { results.filter { chosen.contains($0.id) } }
+
     var body: some View {
         NavigationStack {
             List {
-                filters.listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
-                if library.importing > 0 { ProgressView("Importing \(library.importing) from Files…") }
-                ForEach(library.data.jobs) { job in JobRow(job: job) }
-                if results.isEmpty {
-                    if !search.isEmpty {
-                        ContentUnavailableView.search(text: search)
-                    } else if library.data.jobs.isEmpty && library.importing == 0 {
-                        empty.listRowSeparator(.hidden)
-                    }
+                Picker("Downloads", selection: $playlists) {
+                    Text("Videos").tag(false)
+                    Text("Playlists").tag(true)
+                }
+                .pickerStyle(.segmented).disabled(selecting)
+                .listRowSeparator(.hidden)
+                if playlists {
+                    PlaylistBrowser(playing: $playing, query: search)
                 } else {
-                    ForEach(results) { movie in
-                        HStack(alignment: .top, spacing: 10) {
-                            Button { playing = movie } label: { MovieRow(movie: movie) }.buttonStyle(.plain)
-                            Menu { actions(movie) } label: {
-                                Image(systemName: "ellipsis").foregroundStyle(.secondary)
-                                    .frame(width: 32, height: 38).contentShape(Rectangle())
-                            }.accessibilityLabel("Options for \(movie.title)")
-                        }
-                        .padding(.vertical, 4)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 10))
-                        .listRowSeparator(.hidden)
-                        .contextMenu { actions(movie) }
-                        .swipeActions {
-                            Button("Delete", systemImage: "trash", role: .destructive) { remove = movie }
-                        }
-                    }
+                    videos
                 }
             }
-            .listStyle(.plain).navigationTitle("Downloads")
-            .searchable(text: $search, prompt: "Titles and channels")
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+            .listStyle(.plain)
+            .navigationTitle(selecting ? "\(selected.count) selected" : "Downloads")
+            .searchable(text: $search, prompt: playlists ? "Search playlists" : "Titles and channels")
+            .onChange(of: playlists) { _, _ in search = "" }
+            .onChange(of: search) { _, _ in chosen.formIntersection(results.map(\.id)) }
+            .onChange(of: library.data.jobs.count) { before, after in
+                if after > before { playlists = false; finishSelection() }
+            }
+            .safeAreaInset(edge: .bottom) { if selecting { bulkActions } }
+            .toolbar { toolbar }
+            .confirmationDialog("Delete \(selected.count) downloads?", isPresented: $confirmBulk, titleVisibility: .visible) {
+                Button("Delete from iPhone", role: .destructive) {
+                    library.delete(selected)
+                    finishSelection()
+                }
+            } message: { Text("This also removes these videos from all playlists. This can’t be undone.") }
+            .alert("New playlist", isPresented: $showPlaylist) {
+                TextField("Playlist name", text: $playlistName)
+                Button("Create") {
+                    library.setPlaylist(Playlist(id: UUID(), name: playlistName, ids: playlistInput))
+                    finishSelection()
+                }.disabled(playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel", role: .cancel) {}
+            }
+            .fileImporter(isPresented: $files, allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie],
+                          allowsMultipleSelection: true) { result in
+                do { library.importFiles(try result.get(), folder: folder) }
+                catch { library.message = error.localizedDescription }
+            }
+            .alert(editing == nil ? "New folder" : "Rename folder", isPresented: $showFolder) {
+                TextField("Folder name", text: $name)
+                Button("Save") {
+                    library.addFolder(name, replacing: editing?.id, moving: Set(selected.map(\.id)))
+                    finishSelection()
+                }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog("Delete this download?", isPresented: Binding(get: { remove != nil },
+                    set: { if !$0 { remove = nil } }), titleVisibility: .visible, presenting: remove) { movie in
+                Button("Delete video", role: .destructive) { library.delete([movie]) }
+            } message: { Text($0.title) }
+        }
+    }
+
+    @ViewBuilder private var videos: some View {
+        if !selecting {
+            filters.listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+            if library.importing > 0 { ProgressView("Importing \(library.importing) from Files…") }
+            ForEach(library.data.jobs) { job in JobRow(job: job) }
+        }
+        if results.isEmpty {
+            if !search.isEmpty { ContentUnavailableView.search(text: search) }
+            else if library.data.jobs.isEmpty && library.importing == 0 { empty.listRowSeparator(.hidden) }
+        } else {
+            ForEach(results) { movie in
+                movieCell(movie)
+                    .padding(.vertical, 4)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 10))
+                    .listRowSeparator(.hidden)
+            }
+        }
+    }
+
+    @ViewBuilder private func movieCell(_ movie: Movie) -> some View {
+        if selecting {
+            Button {
+                if !chosen.insert(movie.id).inserted { chosen.remove(movie.id) }
+            } label: {
+                HStack {
+                    Image(systemName: chosen.contains(movie.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.title2).foregroundStyle(Color.drop)
+                    MovieRow(movie: movie)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(chosen.contains(movie.id) ? "Selected" : "Not selected")
+        } else {
+            HStack(alignment: .top, spacing: 10) {
+                Button { playing = Playback(movies: [movie]) } label: { MovieRow(movie: movie) }.buttonStyle(.plain)
+                Menu { actions(movie) } label: {
+                    Image(systemName: "ellipsis").foregroundStyle(.secondary)
+                        .frame(width: 32, height: 38).contentShape(Rectangle())
+                }.accessibilityLabel("Options for \(movie.title)")
+            }
+            .contextMenu { actions(movie) }
+            .swipeActions(allowsFullSwipe: false) {
+                Button("Delete", systemImage: "trash", role: .destructive) { remove = movie }
+            }
+        }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if selecting {
+                let all = !results.isEmpty && selected.count == results.count
+                Button(all ? "Deselect all" : "Select all") {
+                    chosen = all ? [] : Set(results.map(\.id))
+                }
+                Button("Done") { finishSelection() }
+            } else if !playlists {
+                if !results.isEmpty { Button("Select") { selecting = true } }
                     Menu {
                         Picker("Sort", selection: $alphabetical) {
                             Text("Recently added").tag(false)
@@ -70,23 +160,44 @@ struct Shelf: View {
                         Button("Import videos", systemImage: "square.and.arrow.down") { files = true }
                         Button("New folder", systemImage: "folder.badge.plus") { editFolder(nil) }
                     } label: { Image(systemName: "plus.circle.fill").font(.title2) }.accessibilityLabel("Add")
-                }
             }
-            .fileImporter(isPresented: $files, allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie],
-                          allowsMultipleSelection: true) { result in
-                do { library.importFiles(try result.get(), folder: folder) }
-                catch { library.message = error.localizedDescription }
-            }
-            .alert(editing == nil ? "New folder" : "Rename folder", isPresented: $showFolder) {
-                TextField("Folder name", text: $name)
-                Button("Save") { library.addFolder(name, replacing: editing?.id) }
-                Button("Cancel", role: .cancel) {}
-            }
-            .confirmationDialog("Delete this download?", isPresented: Binding(get: { remove != nil },
-                    set: { if !$0 { remove = nil } }), titleVisibility: .visible, presenting: remove) { movie in
-                Button("Delete video", role: .destructive) { library.delete(movie) }
-            } message: { Text($0.title) }
         }
+    }
+
+    private var bulkActions: some View {
+        let items = selected
+        let ids = items.map(\.id)
+        return HStack {
+            Menu {
+                Button("New folder", systemImage: "folder.badge.plus") { editFolder(nil) }
+                Button("Remove from folder") { library.move(Set(ids), to: nil); finishSelection() }
+                ForEach(library.data.folders) { destination in
+                    Button(destination.name) { library.move(Set(ids), to: destination.id); finishSelection() }
+                }
+            } label: { Label("Move", systemImage: "folder") }
+            Spacer()
+            Menu { playlistOptions(ids) } label: { Label("Playlist", systemImage: "text.badge.plus") }
+            Spacer()
+            Button("Delete", systemImage: "trash", role: .destructive) { confirmBulk = true }
+        }
+        .disabled(items.isEmpty)
+        .font(.subheadline.weight(.medium)).padding().background(.bar)
+    }
+
+    @ViewBuilder private func playlistOptions(_ ids: [UUID]) -> some View {
+        Button("New playlist", systemImage: "plus") {
+            playlistInput = ids
+            playlistName = ""
+            showPlaylist = true
+        }
+        ForEach(library.data.playlists) { item in
+            Button(item.name) { library.append(ids, to: item.id); finishSelection() }
+        }
+    }
+
+    private func finishSelection() {
+        chosen.removeAll()
+        selecting = false
     }
 
     private var empty: some View {
@@ -148,6 +259,7 @@ struct Shelf: View {
                 Button(item.name) { library.edit(movie) { $0.folder = item.id } }
             }
         }
+        Menu("Add to playlist", systemImage: "text.badge.plus") { playlistOptions([movie.id]) }
         ShareLink(item: movie.url) { Label("Share file", systemImage: "square.and.arrow.up") }
         Button("Delete", systemImage: "trash", role: .destructive) { remove = movie }
     }

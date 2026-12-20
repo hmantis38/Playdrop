@@ -20,8 +20,11 @@ private struct VideoSurface: UIViewRepresentable {
 }
 
 struct Player: View {
-    let movie: Movie
-    let save: (Double) -> Void
+    @State var queue: Playback
+    @EnvironmentObject var library: Library
+    private var movie: Movie { queue.movies[queue.index] }
+    private var hasNext: Bool { queue.index + 1 < queue.movies.count }
+    private func save(_ time: Double) { library.edit(movie) { $0.position = time } }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var player = AVPlayer()
@@ -75,6 +78,9 @@ struct Player: View {
                 pause()
                 seconds = movie.duration
                 save(0)
+                if hasNext && !timerFinished && (deadline ?? .distantFuture) > .now {
+                    switchTrack(to: queue.index + 1)
+                }
             }
         }
         .onChange(of: phase) { _, new in
@@ -179,10 +185,22 @@ struct Player: View {
                 }.accessibilityLabel("Sleep timer")
             }
             Spacer()
-            Button { playing ? pause() : play() } label: {
+            HStack(spacing: 30) {
+                if queue.movies.count > 1 {
+                    Button { switchTrack(to: queue.index - 1) } label: {
+                        Image(systemName: "backward.end.fill").font(.title2).frame(width: 44, height: 44)
+                    }.disabled(queue.index == 0).opacity(queue.index == 0 ? 0.35 : 1).accessibilityLabel("Previous video")
+                }
+                Button { playing ? pause() : play() } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 32))
                     .frame(width: 72, height: 72).background(.black.opacity(0.55), in: Circle())
-            }.accessibilityLabel(playing ? "Pause" : "Play").opacity(scrubbing ? 0 : 1)
+            }.accessibilityLabel(playing ? "Pause" : "Play")
+                if queue.movies.count > 1 {
+                    Button { switchTrack(to: queue.index + 1) } label: {
+                        Image(systemName: "forward.end.fill").font(.title2).frame(width: 44, height: 44)
+                    }.disabled(!hasNext).opacity(hasNext ? 1 : 0.35).accessibilityLabel("Next video")
+                }
+            }.opacity(scrubbing ? 0 : 1)
             Spacer()
             HStack {
                 Text("\(clockTime(seconds)) / \(clockTime(movie.duration))")
@@ -203,8 +221,19 @@ struct Player: View {
             Scrubber(movie: movie, seconds: $seconds, dragging: $scrubbing) { target in
                 lastTouch = .now
                 seek(target)
-            }
+            }.id(movie.id)
         }.padding(.horizontal, 18).padding(.vertical, 10)
+    }
+
+    private func switchTrack(to index: Int) {
+        guard queue.movies.indices.contains(index) else { return }
+        checkpoint()
+        queue.index = index
+        scrubbing = false
+        seconds = 0
+        saved = 0
+        player.replaceCurrentItem(with: AVPlayerItem(url: movie.url))
+        play()
     }
 
     private func seek(_ time: Double) {
