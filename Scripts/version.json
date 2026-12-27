@@ -1,7 +1,7 @@
 {
-  "version": "1.3.0",
-  "build": "4",
-  "notes": "Set up Playdrop Care for daily SideStore refreshes and verified app updates. Compatible yt-dlp releases update separately. See signing status, setup help and reminders in Settings.",
+  "version": "1.4.0",
+  "build": "5",
+  "notes": "Video downloads wait for Wi-Fi and continue in the background. You can lock your iPhone or use another app once a transfer starts. The queue tracks each video and reconnects to unfinished transfers.",
   "packages": [
     [
       "yt-dlp",

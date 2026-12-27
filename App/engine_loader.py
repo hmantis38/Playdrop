@@ -63,5 +63,12 @@ def load(root, revision, bundled):
     return importlib.import_module('engine')
 
 
+def wifi_only(event, args):
+    if event == 'socket.connect':
+        sock = args[0]
+        playdrop_native.bind_wifi(sock.fileno(), int(sock.family))
+
+
 if hasattr(playdrop_native, 'engine_root'):
+    sys.addaudithook(wifi_only)
     run = load(Path(playdrop_native.engine_root), playdrop_native.revision, playdrop_native.bundled).run

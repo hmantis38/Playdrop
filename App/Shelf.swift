@@ -310,11 +310,19 @@ struct JobRow: View {
                 if let error = job.error {
                     Text(error).font(.caption).foregroundStyle(.secondary)
                     Button("Try again") { library.retry(job.id) }
+                } else if let transfer = job.transfer, transfer.ready || job.stored {
+                    Label(active ? "Preparing for playback…" : "Ready to finish", systemImage: "film")
+                        .font(.caption)
+                } else if library.wifi == nil {
+                    Label("Waiting for Wi-Fi", systemImage: "wifi.slash").font(.caption).foregroundStyle(.secondary)
                 } else if active {
-                    ProgressView(value: library.fraction)
-                    Text(library.fraction == 0 ? "Finding video…" : library.fraction >= 1 ? "Preparing for playback…" :
-                        "Downloading • \(Int(library.fraction * 100))%").font(.caption)
-                } else { Text("Waiting").font(.caption) }
+                    ProgressView("Finding video…").font(.caption)
+                } else if let transfer = job.transfer {
+                    let amount = transfer.fraction(library.progress)
+                    ProgressView(value: amount)
+                    Label(amount == 0 ? "Starting download…" : "Downloading • \(Int(amount * 100))%",
+                          systemImage: "wifi").font(.caption)
+                } else { Text("Queued").font(.caption).foregroundStyle(.secondary) }
             }
             Spacer()
             Button { library.cancel(job.id) } label: {

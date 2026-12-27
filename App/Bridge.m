@@ -2,15 +2,24 @@
 #import <JavaScriptCore/JavaScriptCore.h>
 #import "Bridge.h"
 
-static BOOL (^notifyProgress)(NSString *, double);
+#include <netinet/in.h>
+#include <sys/socket.h>
 
-static PyObject *report(PyObject *self, PyObject *args) {
-    const char *title;
-    double fraction;
-    if (!PyArg_ParseTuple(args, "sd", &title, &fraction)) return NULL;
-    @autoreleasepool {
-        return PyBool_FromLong(notifyProgress([NSString stringWithUTF8String:title], fraction));
+static BOOL (^isCancelled)(void);
+static uint32_t wifiIndex;
+
+static PyObject *bindWifi(PyObject *self, PyObject *args) {
+    int fd, family;
+    if (!PyArg_ParseTuple(args, "ii", &fd, &family)) return NULL;
+    if (!wifiIndex || !isCancelled || isCancelled() || (family != AF_INET && family != AF_INET6)) {
+        PyErr_SetString(PyExc_OSError, "Waiting for Wi-Fi.");
+        return NULL;
     }
+    int level = family == AF_INET ? IPPROTO_IP : IPPROTO_IPV6;
+    int option = family == AF_INET ? IP_BOUND_IF : IPV6_BOUND_IF;
+    if (setsockopt(fd, level, option, &wifiIndex, sizeof(wifiIndex)) < 0)
+        return PyErr_SetFromErrno(PyExc_OSError);
+    Py_RETURN_NONE;
 }
 
 static PyObject *evaluate(PyObject *self, PyObject *args) {
@@ -30,7 +39,7 @@ static PyObject *evaluate(PyObject *self, PyObject *args) {
 }
 
 static PyMethodDef methods[] = {
-    {"progress", report, METH_VARARGS, NULL},
+    {"bind_wifi", bindWifi, METH_VARARGS, NULL},
     {"evaluate", evaluate, METH_VARARGS, NULL},
     {NULL, NULL, 0, NULL}
 };
@@ -78,13 +87,14 @@ static NSString *initializeEngine(void) {
     return error;
 }
 
-NSString *PDDownload(NSString *request, BOOL (^progress)(NSString *, double)) {
+NSString *PDResolve(NSString *request, uint32_t interfaceIndex, BOOL (^cancelled)(void)) {
     static dispatch_once_t once;
     static NSString *error;
     dispatch_once(&once, ^{ error = initializeEngine(); });
     if (error) return failure(error);
     PyGILState_STATE state = PyGILState_Ensure();
-    notifyProgress = [progress copy];
+    wifiIndex = interfaceIndex;
+    isCancelled = [cancelled copy];
     PyObject *module = PyImport_ImportModule("engine_loader");
     PyObject *result = module ? PyObject_CallMethod(module, "run", "s", request.UTF8String) : NULL;
     const char *raw = result ? PyUnicode_AsUTF8(result) : NULL;
@@ -102,7 +112,8 @@ NSString *PDDownload(NSString *request, BOOL (^progress)(NSString *, double)) {
     }
     Py_XDECREF(result);
     Py_XDECREF(module);
-    notifyProgress = nil;
+    isCancelled = nil;
+    wifiIndex = 0;
     PyGILState_Release(state);
     return response;
 }

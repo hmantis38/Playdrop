@@ -1,8 +1,6 @@
 """The embedded downloader. All requests are serialized by the Swift queue."""
 import json
 import re
-import time
-from pathlib import Path
 
 import playdrop_native
 import yt_dlp
@@ -56,11 +54,11 @@ def _options():
     return dict(quiet=True, no_warnings=True, noprogress=True, cachedir=False,
                 noplaylist=True, js_runtimes={}, remote_components=[],
                 format='all', socket_timeout=20, retries=3, extractor_retries=2,
-                fixup='never', proxy='', http_chunk_size=9 * 1024 * 1024,
+                fixup='never', proxy='', check_formats=False,
                 allow_unplayable_formats=False, color='never')
 
 
-def download(req):
+def resolve(req):
     video_id = req['videoID']
     if not re.fullmatch(r'[a-zA-Z0-9_-]{11}', video_id):
         raise ValueError('Invalid YouTube video link.')
@@ -68,38 +66,22 @@ def download(req):
         info = ydl.extract_info('https://www.youtube.com/watch?v=' + video_id, download=False)
         tracks = select(info, req['quality'], req['longQuality'])
         title = info.get('title') or video_id
-        height = tracks[0]['height']
-        weights = [t.get('filesize') or t.get('filesize_approx') or (t.get('tbr') or 1) for t in tracks]
-        if not all(t.get('filesize') or t.get('filesize_approx') for t in tracks):
-            weights = [t.get('tbr') or 1 for t in tracks]
-        last = 0
+        # Hand the signed media requests to the system background session.
+        # Do not forward cookies, credentials, partial ranges or hop-by-hop fields.
+        def request(track):
+            headers = {k: v for k, v in (track.get('http_headers') or {}).items()
+                       if k.lower() in ('user-agent', 'referer', 'origin', 'accept', 'accept-language')
+                       and isinstance(v, str) and '\r' not in v and '\n' not in v}
+            return dict(url=track['url'], headers=headers, bytes=int(track.get('filesize') or 0),
+                        format=str(track.get('format_id') or ''))
 
-        def progress(status):
-            nonlocal last
-            now = time.monotonic()
-            if now - last < 0.18 and status.get('status') == 'downloading':
-                return
-            last = now
-            total = status.get('total_bytes') or status.get('total_bytes_estimate') or 1
-            part = min(1, (status.get('downloaded_bytes') or 0) / total) if total > 1 else 0
-            fraction = (sum(weights[:index]) + weights[index] * part) / sum(weights)
-            if not playdrop_native.progress(title, fraction):
-                raise InterruptedError('Cancelled')
-
-        ydl.add_progress_hook(progress)
-        for index, track in enumerate(tracks):
-            progress({})
-            path = Path(req['directory']) / ('audio.m4a' if index else 'video.mp4')
-            ok, _ = ydl.dl(str(path), dict(track, id=video_id, title=title))
-            if not ok or not path.is_file():
-                raise ValueError('The network transfer did not finish. Try again.')
         return dict(title=title, channel=info.get('channel') or info.get('uploader') or 'YouTube',
-                    height=height, separate=len(tracks) == 2)
+                    tracks=[request(track) for track in tracks])
 
 
 def run(request):
     try:
-        return json.dumps(download(json.loads(request)))
+        return json.dumps(resolve(json.loads(request)))
     except Exception as exc:
         error = re.sub(r'https?://\S+', '[link]', str(exc))
         return json.dumps({'error': error[:400] or 'Download failed. Try again.'})

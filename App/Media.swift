@@ -1,26 +1,14 @@
 import AVFoundation
 import UIKit
 
-private struct Receipt: Decodable {
-    let title: String
-    let channel: String
-    let separate: Bool
-}
-
-// Each job has a unique working directory, never a title supplied by the site.
 enum Media {
-    static func download(_ job: Download, progress: @escaping (String, Double) -> Bool) async throws -> Movie {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(job.id.uuidString)
-        try? FileManager.default.removeItem(at: directory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let parameters: [String: Any] = ["videoID": job.videoID, "directory": directory.path,
-                                        "quality": job.quality, "longQuality": job.longQuality]
+    static func resolve(_ job: Download, wifi: UInt32, cancelled: @escaping () -> Bool) async throws -> ResolvedVideo {
+        let parameters: [String: Any] = ["videoID": job.videoID, "quality": job.quality, "longQuality": job.longQuality]
         let request = String(decoding: try JSONSerialization.data(withJSONObject: parameters), as: UTF8.self)
         let response: String = await withCheckedContinuation { continuation in
             let thread = Thread {
                 autoreleasepool {
-                    let result = PDDownload(request) { title, fraction in progress(title, fraction) }
+                    let result = PDResolve(request, wifi, cancelled)
                     continuation.resume(returning: result)
                 }
             }
@@ -33,16 +21,25 @@ enum Media {
         if let reason = try? JSONDecoder().decode([String: String].self, from: data)["error"] {
             throw AppError(reason)
         }
-        let receipt = try JSONDecoder().decode(Receipt.self, from: data)
-        var url = directory.appendingPathComponent("video.mp4")
-        _ = progress(receipt.title, 1)
-        if receipt.separate {
-            let output = directory.appendingPathComponent("combined.mp4")
-            try await merge(url, directory.appendingPathComponent("audio.m4a"), output)
+        return try JSONDecoder().decode(ResolvedVideo.self, from: data)
+    }
+
+    static func finish(_ job: Download, _ transfer: Transfer) async throws -> Movie {
+        let saved = Movie.root.appending(path: job.id.uuidString + ".mp4")
+        // An interruption can occur between moving the movie and committing the index.
+        if FileManager.default.fileExists(atPath: saved.path) {
+            return try await store(saved, id: job.id, title: job.title, channel: transfer.channel,
+                                   source: job.videoID, folder: job.folder)
+        }
+        var url = transfer.file(0)
+        if transfer.sizes.count == 2 {
+            let output = transfer.directory.appending(path: "combined.mp4")
+            try? FileManager.default.removeItem(at: output)
+            try await merge(url, transfer.file(1), output)
             url = output
         }
         try Task.checkCancellation()
-        return try await store(url, id: job.id, title: receipt.title, channel: receipt.channel,
+        return try await store(url, id: job.id, title: job.title, channel: transfer.channel,
                                source: job.videoID, folder: job.folder)
     }
 
@@ -104,7 +101,7 @@ enum Media {
         generator.maximumSize = CGSize(width: 600, height: 420)
         let image = try? await generator.image(at: CMTime(seconds: min(8, duration / 5), preferredTimescale: 600))
         try Task.checkCancellation()
-        try FileManager.default.moveItem(at: url, to: movie.url)
+        if url.path != movie.url.path { try FileManager.default.moveItem(at: url, to: movie.url) }
         if let image {
             try? UIImage(cgImage: image.image).jpegData(compressionQuality: 0.82)?.write(to: movie.poster)
         }

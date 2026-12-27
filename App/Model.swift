@@ -72,6 +72,8 @@ struct Download: Identifiable, Codable {
     var folder: UUID?
     var title: String
     var error: String?
+    var transfer: Transfer?
+    var attempts: Int?
 }
 
 struct Playlist: Codable, Identifiable {

@@ -93,6 +93,7 @@ def assemble():
                 AppRevision=CONFIG.get('commit', 'local'), EngineVersion=PACKAGES[0][1], ReleaseNotes=CONFIG['notes'], NSMotionUsageDescription=MOTION,
                 CFBundleDevelopmentRegion='en', MinimumOSVersion='17.0', UIDeviceFamily=[1],
                 CFBundleSupportedPlatforms=['iPhoneOS'], LSRequiresIPhoneOS=True,
+                UIBackgroundModes=['processing'], BGTaskSchedulerPermittedIdentifiers=['app.playdrop.offline.prepare'],
                 UIRequiredDeviceCapabilities=['arm64'], UILaunchScreen={},
                 UIApplicationSceneManifest=dict(UIApplicationSupportsMultipleScenes=False),
                 CFBundleIcons=dict(CFBundlePrimaryIcon=dict(CFBundleIconFiles=['Icon60','Icon40','Icon29'])),

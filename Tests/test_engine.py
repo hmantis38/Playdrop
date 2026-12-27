@@ -1,8 +1,6 @@
 """Exercise the installed wheel and the iOS adapter without contacting YouTube."""
 import json
-from pathlib import Path
 import sys
-import tempfile
 import types
 import unittest
 from unittest.mock import patch
@@ -51,23 +49,31 @@ class EngineTests(unittest.TestCase):
             self.assertTrue(apple.is_available())
             self.assertIn('console.log', apple._construct_stdin('', False, []))
 
-    def test_download_adapter(self):
-        events = []
-        native.progress = lambda title, amount: events.append((title, amount)) or True
-        def fake_dl(ydl, path, fmt):
-            Path(path).write_bytes(b'fixture')
-            for hook in ydl._progress_hooks:
-                hook(dict(status='finished', total_bytes=7, downloaded_bytes=7))
-            return True, True
-        with tempfile.TemporaryDirectory() as work, patch.object(engine.yt_dlp.YoutubeDL, 'extract_info', return_value=info), \
-                patch.object(engine.yt_dlp.YoutubeDL, 'dl', fake_dl):
-            req = dict(videoID=info['id'], directory=work, quality=720, longQuality=-1)
+    def test_resolve_only(self):
+        tracks = [dict(f, http_headers={'User-Agent': 'Example', 'Cookie': 'secret', 'Range': 'bytes=0-99',
+                                        'Authorization': 'private', 'Origin': 'broken\r\nheader'}) for f in info['formats']]
+        with patch.object(engine.yt_dlp.YoutubeDL, 'extract_info', return_value=dict(info, formats=tracks)) as extract, \
+                patch.object(engine.yt_dlp.YoutubeDL, 'dl', side_effect=AssertionError('No Python video downloads')):
+            req = dict(videoID=info['id'], quality=720, longQuality=-1)
             result = json.loads(engine.run(json.dumps(req)))
-            self.assertTrue(result['separate'], result)
-            self.assertEqual(sorted(p.name for p in Path(work).iterdir()), ['audio.m4a', 'video.mp4'])
-            self.assertEqual(events[-1], ('Test', 1.0))
-            native.progress = lambda *_: False
-            self.assertIn('Cancelled', engine.run(json.dumps(req)))
+            self.assertEqual(len(result['tracks']), 2, result)
+            self.assertEqual(result['tracks'][0]['headers'], {'User-Agent': 'Example'})
+            self.assertEqual(result['tracks'][1]['url'], audio['url'])
+            extract.assert_called_once_with('https://www.youtube.com/watch?v=' + info['id'], download=False)
+            req['longQuality'] = 360
+            self.assertEqual(len(json.loads(engine.run(json.dumps(req)))['tracks']), 1)
+
+    def test_wifi_binding(self):
+        import engine_loader
+        from unittest.mock import Mock
+        sock = Mock(family=30)
+        sock.fileno.return_value = 42
+        native.bind_wifi = Mock(side_effect=OSError('Waiting for Wi-Fi'))
+        engine_loader.wifi_only('socket.__new__', (sock,))
+        native.bind_wifi.assert_not_called()
+        with self.assertRaises(OSError):
+            engine_loader.wifi_only('socket.connect', (sock, ('::1', 443)))
+        native.bind_wifi.assert_called_once_with(42, 30)
 
     def test_no_arbitrary_urls(self):
         self.assertIn('Invalid', engine.run('{"videoID":"https://example.test"}'))

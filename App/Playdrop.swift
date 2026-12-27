@@ -7,7 +7,8 @@ extension Color {
 
 @main
 struct PlaydropApp: App {
-    @StateObject private var library = Library()
+    @UIApplicationDelegateAdaptor(BackgroundDelegate.self) private var background
+    @StateObject private var library = Library.shared
     @StateObject private var updates = Updates()
     @AppStorage("automaticUpdates") private var automatic = true
     @AppStorage("careGuideSeen") private var guideSeen = false
@@ -36,7 +37,7 @@ struct PlaydropApp: App {
                 }
             }
             .onChange(of: phase) { _, phase in
-                if phase == .active { library.start() }
+                if phase == .active { library.foreground() }
             }
             .sheet(isPresented: Binding(get: { !guideSeen }, set: { guideSeen = !$0 })) {
                 NavigationStack {
@@ -103,6 +104,12 @@ struct SettingsView: View {
                 } header: { Text("Download quality") } footer: {
                     Text("Playdrop picks the highest compatible resolution within your limit. You can override both settings before each download.")
                 }
+                Section {
+                    Label("Wi-Fi only", systemImage: "wifi")
+                    Label("Background downloads", systemImage: "arrow.down.circle")
+                } header: { Text("Video transfers") } footer: {
+                    Text("Downloads wait for Wi-Fi and skip cellular data and Personal Hotspots. Once a transfer starts you can lock your phone or switch apps. Leave Playdrop in the app switcher.")
+                }
                 UpdateSection()
                 Section("On this iPhone") {
                     LabeledContent("Videos", value: String(library.data.movies.count))
@@ -110,7 +117,7 @@ struct SettingsView: View {
                 }
                 Section("Bring your videos") {
                     Text("YouTube Premium downloads stay encrypted inside YouTube. To rebuild a collection, open a playlist in Browse, scroll to load its videos, then tap Review links. Or use + in Downloads to paste links or import MP4, MOV or M4V files from Files.")
-                    Text("Use only videos you own or have permission to download. Downloads don’t use browser login cookies. Keep Playdrop open while saving.")
+                    Text("Use only videos you own or have permission to download. Downloads don’t use browser login cookies. Transfers continue on Wi-Fi while Playdrop is in the background.")
                 }
                 Section("About") {
                     Link("yt-dlp on GitHub", destination: URL(string: "https://github.com/yt-dlp/yt-dlp")!)
@@ -168,11 +175,12 @@ struct DownloadSheet: View {
                     Button {
                         save(ids, folder, override < 0 ? standard : override, override < 0 ? long : -1)
                     } label: {
-                        Label(ids.count > 1 ? "Download \(ids.count) videos" : "Download", systemImage: "arrow.down.to.line")
+                        Label(library.wifi == nil ? "Queue for Wi-Fi" : (ids.count > 1 ? "Download \(ids.count) videos" : "Download"),
+                              systemImage: library.wifi == nil ? "wifi" : "arrow.down.to.line")
                             .font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity).padding(.vertical, 7)
                     }
                     .listRowBackground(ids.isEmpty ? Color.gray : Color.drop).disabled(ids.isEmpty)
-                } footer: { Text("Only download content you have permission to save. Keep the app open until complete.") }
+                } footer: { Text("Wi-Fi only. Transfers can continue in the background. Only save videos you have permission to download.") }
             }
             .navigationTitle(batch.video == nil ? "Add links" : "Save offline")
             .onAppear { if links.isEmpty { links = batch.playlistLinks } }
